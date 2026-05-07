@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SmartKart | let's shop smartly</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #f8fafc;
+            --accent: #2563eb;
+            --white: #ffffff;
+            --text: #1e293b;
+            --text-dim: #64748b;
+            --success: #10b981;
+            --danger: #ef4444;
+        }
+
+        body { font-family: 'Plus Jakarta Sans', sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 20px; display: flex; justify-content: center; min-height: 100vh; }
+        
+        .cart-container { width: 100%; max-width: 480px; background: var(--white); border-radius: 32px; padding: 2rem; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.05); display: none; flex-direction: column; }
+        
+        /* Cart Selection Overlay */
+        #selection-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: var(--bg); display: flex; justify-content: center; align-items: center; z-index: 2000; }
+        .selection-box { background: white; padding: 3rem; border-radius: 32px; text-align: center; box-shadow: 0 10px 25px rgba(0,0,0,0.05); width: 90%; max-width: 350px; }
+        .cart-option { padding: 15px; border: 2px solid #e2e8f0; border-radius: 16px; margin: 10px 0; cursor: pointer; font-weight: 700; transition: 0.2s; }
+        .cart-option:hover { border-color: var(--accent); color: var(--accent); background: #eff6ff; }
+
+        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; }
+        .header h1 { font-size: 1.5rem; font-weight: 800; color: var(--accent); margin: 0; }
+        .cart-badge { background: #dbeafe; color: #1e40af; padding: 6px 14px; border-radius: 50px; font-size: 0.75rem; font-weight: 700; }
+
+        .item-list { flex-grow: 1; min-height: 300px; }
+        .item-card { display: flex; justify-content: space-between; align-items: center; padding: 1.25rem; background: #f1f5f9; border-radius: 20px; margin-bottom: 12px; }
+        
+        .footer { margin-top: 2rem; padding-top: 1.5rem; border-top: 2px dashed #e2e8f0; }
+        .total-row { display: flex; justify-content: space-between; font-size: 1.5rem; font-weight: 800; margin-bottom: 1.5rem; }
+        
+        .pay-btn { width: 100%; background: var(--accent); color: white; border: none; padding: 20px; border-radius: 20px; font-weight: 700; font-size: 1.1rem; cursor: pointer; }
+
+        #payment-modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(15, 23, 42, 0.95); display: none; justify-content: center; align-items: center; z-index: 1000; backdrop-filter: blur(8px); }
+        .modal-content { background: white; padding: 3rem; border-radius: 32px; width: 90%; max-width: 380px; text-align: center; }
+        .loader { border: 4px solid #f3f3f3; border-top: 4px solid var(--accent); border-radius: 50%; width: 50px; height: 50px; animation: spin 1s linear infinite; margin: 2rem auto; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        
+        #toast { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); background: #1e293b; color: white; padding: 14px 28px; border-radius: 50px; display: none; z-index: 3000; }
+    </style>
+</head>
+<body>
+
+<!-- Step 1: Select Cart -->
+<div id="selection-overlay">
+    <div class="selection-box">
+        <h2 style="margin-top:0">SmartKart Exit</h2>
+        <p style="color: var(--text-dim)">Select your current Cart ID</p>
+        <div class="cart-option" onclick="startSession('CART_001')">🛒 CART_001</div>
+        <div class="cart-option" onclick="startSession('CART_002')">🛒 CART_002</div>
+        <div class="cart-option" onclick="startSession('CART_003')">🛒 CART_003</div>
+    </div>
+</div>
+
+<!-- Step 2: Main Cart UI -->
+<div class="cart-container" id="main-app">
+    <div class="header">
+        <h1>SmartKart.</h1>
+        <div class="cart-badge" id="active-cart-id">---</div>
+    </div>
+
+    <div class="item-list" id="cart-items">
+        <p style="text-align: center; color: var(--text-dim); margin-top: 100px;">Waiting for scan...</p>
+    </div>
+
+    <div class="footer">
+        <div class="total-row">
+            <span>Total Payable</span>
+            <span id="grand-total">₹0.00</span>
+        </div>
+        <button class="pay-btn" onclick="openPaymentMock()">Pay & Checkout</button>
+    </div>
+</div>
+
+<div id="payment-modal">
+    <div class="modal-content" id="modal-body">
+        <h2>Secure Payment</h2>
+        <p>Total Amount: <span id="pay-amount" style="font-weight: 800;"></span></p>
+        <div class="loader"></div>
+        <p style="letter-spacing: 1px;">VERIFYING TRANSACTION...</p>
+    </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+    const _supabase = supabase.createClient('https://ytslxettblrxwkgzgnkj.supabase.co', 'sb_publishable_XZlTcoeaQ60xbA4hI3V_eA_cn748ULi');
+
+    let MY_CART_ID = "";
+    let totalAmount = 0;
+
+    function startSession(id) {
+        MY_CART_ID = id;
+        document.getElementById('selection-overlay').style.display = 'none';
+        document.getElementById('main-app').style.display = 'flex';
+        document.getElementById('active-cart-id').innerText = id;
+        
+        refreshCart();
+        initRealtime();
+    }
+
+    function initRealtime() {
+        _supabase.channel('scans')
+            .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'scanned_logs' }, payload => {
+                if(payload.new.cart_id === MY_CART_ID) {
+                    processNewScan(payload.new.rfid_tag, payload.new.id);
+                }
+            }).subscribe();
+    }
+
+    async function processNewScan(tag, logId) {
+        await _supabase.from('scanned_logs').delete().eq('id', logId);
+
+        // Check for duplicate in cart using .limit(1) to avoid 406
+        const { data: duplicate } = await _supabase.from('active_carts')
+            .select('id')
+            .eq('rfid_tag', tag)
+            .limit(1);
+
+        if(duplicate && duplicate.length > 0) {
+            showToast("Item already in cart!");
+            return;
+        }
+
+        const { data: product } = await _supabase.from('products').select('*').eq('rfid_tag', tag).limit(1);
+
+        if(product && product.length > 0) {
+            const item = product[0];
+            await _supabase.from('active_carts').insert([{ cart_id: MY_CART_ID, rfid_tag: tag }]);
+            showToast(`Added ${item.name}`);
+            refreshCart();
+        } else {
+            showToast("Product not found!");
+        }
+    }
+
+    async function refreshCart() {
+        const { data } = await _supabase.from('active_carts')
+            .select('rfid_tag, products(name, price)')
+            .eq('cart_id', MY_CART_ID);
+
+        const container = document.getElementById('cart-items');
+        totalAmount = 0;
+
+        if (data && data.length > 0) {
+            container.innerHTML = data.map(item => {
+                totalAmount += (item.products ? item.products.price : 0);
+                return `
+                    <div class="item-card">
+                        <div>
+                            <h4 style="margin:0">${item.products ? item.products.name : 'Unknown'}</h4>
+                            <span class="remove-btn" style="color:var(--danger); font-size:0.7rem; cursor:pointer; font-weight:700;" onclick="removeItem('${item.rfid_tag}')">REMOVE</span>
+                        </div>
+                        <div style="font-weight:800">₹${item.products ? item.products.price : '0'}</div>
+                    </div>`;
+            }).join('');
+        } else {
+            container.innerHTML = `<p style="text-align: center; color: var(--text-dim); margin-top: 100px;">Waiting for scan...</p>`;
+        }
+        document.getElementById('grand-total').innerText = `₹${totalAmount.toFixed(2)}`;
+    }
+
+    async function removeItem(tag) {
+        await _supabase.from('active_carts').delete().eq('rfid_tag', tag);
+        refreshCart();
+    }
+
+    function openPaymentMock() {
+        if(totalAmount <= 0) return showToast("Cart is empty!");
+        document.getElementById('pay-amount').innerText = `₹${totalAmount.toFixed(2)}`;
+        document.getElementById('payment-modal').style.display = 'flex';
+        setTimeout(handleFinalTransaction, 3500);
+    }
+
+    async function handleFinalTransaction() {
+        // 1. Fetch current items
+        const { data: cartItems } = await _supabase.from('active_carts').select('rfid_tag').eq('cart_id', MY_CART_ID);
+        
+        if(cartItems && cartItems.length > 0) {
+            const tagsList = cartItems.map(item => item.rfid_tag);
+            const gateData = cartItems.map(item => ({ rfid_tag: item.rfid_tag, cart_id: MY_CART_ID }));
+
+            // Step A: Add to Gate first
+            const { error: gErr } = await _supabase.from('allow_gate').insert(gateData);
+            
+            if(!gErr) {
+                // Step B: Delete from Product Inventory
+                await _supabase.from('products').delete().in('rfid_tag', tagsList);
+                
+                // Step C: Clear Active Cart
+                await _supabase.from('active_carts').delete().eq('cart_id', MY_CART_ID);
+
+                document.getElementById('modal-body').innerHTML = `
+                    <div style="font-size: 4rem;">✅</div>
+                    <h2 style="color:var(--success)">Paid Successfully!</h2>
+                    <p style="color:var(--text-dim)">You are authorized to exit.</p>
+                    <button class="pay-btn" onclick="location.reload()" style="margin-top:20px;">Complete</button>
+                `;
+            } else {
+                alert("Gate Authorization Failed: " + gErr.message);
+                document.getElementById('payment-modal').style.display = 'none';
+            }
+        }
+    }
+
+    function showToast(msg) {
+        const t = document.getElementById('toast');
+        t.innerText = msg; t.style.display = 'block';
+        setTimeout(() => t.style.display = 'none', 3000);
+    }
+</script>
+</body>
+</html>
